@@ -1,1 +1,83 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FDC Facility One — Command Center</title>
+  <meta name="theme-color" content="#004D26" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23004D26'/%3E%3Ccircle cx='32' cy='32' r='26' fill='none' stroke='%23D4AF37' stroke-width='3'/%3E%3Ctext x='32' y='39' text-anchor='middle' font-family='Arial,sans-serif' font-weight='bold' font-size='20' fill='%23FFFFFF'%3EFDC%3C/text%3E%3C/svg%3E" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: linear-gradient(135deg, #003A1C 0%, #005C2E 50%, #007A3D 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #loader {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      z-index: 1;
+      transition: opacity 0.3s ease;
+    }
+    .spinner {
+      width: 36px;
+      height: 36px;
+      border: 3px solid rgba(243, 223, 147, 0.28);
+      border-top-color: #F3DF93;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin-bottom: 12px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    iframe {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      z-index: 2;
+      background: transparent;
+    }
+  </style>
+</head>
+<body>
+  <div id="loader">
+    <div class="spinner"></div>
+    <div style="font-weight:700;font-size:15px;">FDC Facility One</div>
+    <div style="font-size:12px;color:#F3DF93;margin-top:4px;">Memuat aplikasi...</div>
+  </div>
 
+  <iframe
+    id="appFrame"
+    allow="camera; microphone; fullscreen"
+    allowfullscreen>
+  </iframe>
+
+  <script>
+    (function () {
+      var baseUrl = "https://script.google.com/macros/s/AKfycbz3cmwbi-Ry2pL8NkSh3ahLfOClNVG7CxaTypOZUpDw6657b0PR_ke9rAtza42tOaDN/exec";
+      var params = window.location.search || "";
+      if (params.toLowerCase().indexOf("mode=teknisi") !== -1) {
+        document.title = "FDC Facility One — Aplikasi Teknisi";
+      }
+      var frame = document.getElementById("appFrame");
+      frame.onload = function () {
+        var loader = document.getElementById("loader");
+        if (loader) {
+          loader.style.opacity = "0";
+          setTimeout(function () { loader.style.display = "none"; }, 300);
+        }
+      };
+      frame.src = baseUrl + params;
+    })();
+  </script>
+</body>
+</html>
