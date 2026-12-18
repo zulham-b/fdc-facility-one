@@ -61,6 +61,41 @@
     allowfullscreen>
   </iframe>
 
+  <!-- Overlay Perekam Video Langsung (Berjalan di top-level GitHub Pages agar tidak diblokir sandbox GAS) -->
+  <div id="fdcRecModal" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,0.86);align-items:center;justify-content:center;padding:16px;box-sizing:border-box;">
+    <div style="width:100%;max-width:400px;background:#ffffff;border-radius:18px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.45);border:2px solid #007A3D;">
+      <div style="background:#004D26;color:#ffffff;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;">
+        <div>
+          <div style="font-weight:800;font-size:13px;">🎥 Rekam Video Load Test Genset</div>
+          <div style="font-size:11px;color:#F3DF93;">Resolusi rendah (480×360) • Maks. 15 detik</div>
+        </div>
+        <button type="button" id="fdcRecCloseX" style="background:transparent;border:0;color:#ffffff;font-size:18px;font-weight:700;cursor:pointer;padding:2px 6px;">✕</button>
+      </div>
+      <div style="padding:14px;">
+        <div style="position:relative;border-radius:12px;overflow:hidden;background:#000000;height:240px;display:flex;align-items:center;justify-content:center;">
+          <video id="fdcRecVideo" autoplay muted playsinline style="width:100%;height:100%;object-fit:cover;"></video>
+          <div id="fdcRecBadge" style="display:none;position:absolute;top:10px;right:10px;background:#DC2626;color:#ffffff;font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;">
+            ● REC <span id="fdcRecTimer">15</span>s
+          </div>
+        </div>
+        <div id="fdcRecMsg" style="margin-top:10px;font-size:12px;font-weight:700;color:#334155;text-align:center;">
+          Meminta izin kamera...
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          <button type="button" id="fdcRecRetryBtn" style="display:none;padding:9px 14px;border-radius:10px;border:0;background:#007A3D;color:#ffffff;font-weight:800;font-size:12px;cursor:pointer;">
+            🔄 Izinkan &amp; Rekam
+          </button>
+          <button type="button" id="fdcRecStopBtn" style="display:none;padding:9px 16px;border-radius:10px;border:0;background:#DC2626;color:#ffffff;font-weight:800;font-size:12px;cursor:pointer;">
+            ⏹ Stop &amp; Gunakan Video
+          </button>
+          <button type="button" id="fdcRecCancelBtn" style="padding:9px 14px;border-radius:10px;border:1px solid #CBD5E1;background:#F8FAFC;color:#334155;font-weight:700;font-size:12px;cursor:pointer;">
+            Batal
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
     (function () {
       var baseUrl = "https://script.google.com/macros/s/AKfycbz3cmwbi-Ry2pL8NkSh3ahLfOClNVG7CxaTypOZUpDw6657b0PR_ke9rAtza42tOaDN/exec";
@@ -77,6 +112,202 @@
         }
       };
       frame.src = baseUrl + params;
+
+      // ===== Bridge Perekam Kamera Langsung (Top-Level GitHub Pages) =====
+      var modal = document.getElementById("fdcRecModal");
+      var videoEl = document.getElementById("fdcRecVideo");
+      var badgeEl = document.getElementById("fdcRecBadge");
+      var timerEl = document.getElementById("fdcRecTimer");
+      var msgEl = document.getElementById("fdcRecMsg");
+      var retryBtn = document.getElementById("fdcRecRetryBtn");
+      var stopBtn = document.getElementById("fdcRecStopBtn");
+      var cancelBtn = document.getElementById("fdcRecCancelBtn");
+      var closeX = document.getElementById("fdcRecCloseX");
+
+      var replyWin = null;
+      var replyOrigin = "*";
+      var maxSec = 15;
+      var recStream = null;
+      var mediaRecorder = null;
+      var recChunks = [];
+      var recTimer = null;
+      var secLeft = 15;
+      var isCancelled = false;
+
+      function postToApp(payload) {
+        if (replyWin) {
+          try { replyWin.postMessage(payload, replyOrigin || "*"); } catch (e) {}
+        }
+      }
+
+      function stopTracks() {
+        if (recTimer) {
+          clearInterval(recTimer);
+          recTimer = null;
+        }
+        if (recStream) {
+          recStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+          recStream = null;
+        }
+        videoEl.srcObject = null;
+      }
+
+      function closeModal() {
+        stopTracks();
+        modal.style.display = "none";
+        badgeEl.style.display = "none";
+        stopBtn.style.display = "none";
+        retryBtn.style.display = "none";
+      }
+
+      function getCameraStream() {
+        var preferred = {
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 480 },
+            height: { ideal: 360 },
+            frameRate: { ideal: 15 }
+          },
+          audio: false
+        };
+        return navigator.mediaDevices.getUserMedia(preferred).catch(function (err) {
+          if (err && (err.name === "OverconstrainedError" || err.name === "NotFoundError")) {
+            return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          }
+          throw err;
+        });
+      }
+
+      function startRecordingFlow() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+          var unsup = "Browser ini tidak mendukung perekaman kamera langsung.";
+          msgEl.style.color = "#B91C1C";
+          msgEl.textContent = unsup;
+          retryBtn.style.display = "none";
+          postToApp({ type: "FDC_VIDEO_ERROR", error: unsup });
+          return;
+        }
+
+        stopTracks();
+        retryBtn.style.display = "none";
+        stopBtn.style.display = "none";
+        badgeEl.style.display = "none";
+        msgEl.style.color = "#334155";
+        msgEl.textContent = "Membuka kamera... klik Izinkan jika muncul permintaan browser.";
+
+        getCameraStream().then(function (stream) {
+          if (modal.style.display === "none") {
+            stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+            return;
+          }
+          recStream = stream;
+          recChunks = [];
+          isCancelled = false;
+          secLeft = maxSec;
+          videoEl.srcObject = stream;
+
+          var mimeType = "";
+          var candidates = ["video/webm;codecs=vp8", "video/webm", "video/mp4"];
+          if (typeof MediaRecorder.isTypeSupported === "function") {
+            for (var i = 0; i < candidates.length; i++) {
+              if (MediaRecorder.isTypeSupported(candidates[i])) { mimeType = candidates[i]; break; }
+            }
+          }
+
+          var opts = { videoBitsPerSecond: 350000 };
+          if (mimeType) opts.mimeType = mimeType;
+
+          try {
+            mediaRecorder = new MediaRecorder(stream, opts);
+          } catch (optErr) {
+            mediaRecorder = new MediaRecorder(stream);
+          }
+
+          mediaRecorder.ondataavailable = function (ev) {
+            if (ev.data && ev.data.size > 0) recChunks.push(ev.data);
+          };
+
+          mediaRecorder.onstop = function () {
+            var actualMime = (mediaRecorder && mediaRecorder.mimeType) || mimeType || "video/webm";
+            stopTracks();
+            if (isCancelled || recChunks.length === 0) return;
+
+            var blob = new Blob(recChunks, { type: actualMime });
+            var sizeMb = (blob.size / (1024 * 1024)).toFixed(2);
+            msgEl.style.color = "#004D26";
+            msgEl.textContent = "Memproses video (" + sizeMb + " MB)...";
+
+            var reader = new FileReader();
+            reader.onload = function (ev) {
+              postToApp({
+                type: "FDC_VIDEO_RECORDED",
+                dataUrl: ev.target.result,
+                sizeMb: sizeMb,
+                mimeType: actualMime
+              });
+              closeModal();
+            };
+            reader.onerror = function () {
+              msgEl.style.color = "#B91C1C";
+              msgEl.textContent = "Gagal membaca hasil rekaman video.";
+              postToApp({ type: "FDC_VIDEO_ERROR", error: "Gagal membaca file rekaman" });
+            };
+            reader.readAsDataURL(blob);
+          };
+
+          mediaRecorder.start(500);
+          timerEl.textContent = String(secLeft);
+          badgeEl.style.display = "block";
+          stopBtn.style.display = "inline-block";
+          msgEl.style.color = "#B91C1C";
+          msgEl.textContent = "Merekam... otomatis berhenti dalam " + maxSec + " detik.";
+
+          recTimer = setInterval(function () {
+            secLeft--;
+            timerEl.textContent = String(Math.max(0, secLeft));
+            if (secLeft <= 0) stopRecordingNow();
+          }, 1000);
+        }).catch(function (err) {
+          stopTracks();
+          var errText = ((err && err.name) ? err.name + ": " : "") + ((err && err.message) ? err.message : "Izin kamera ditolak");
+          msgEl.style.color = "#B91C1C";
+          msgEl.textContent = "Gagal akses kamera (" + errText + "). Izinkan kamera di browser lalu klik tombol di bawah.";
+          retryBtn.style.display = "inline-block";
+          postToApp({ type: "FDC_VIDEO_ERROR", error: errText });
+        });
+      }
+
+      function stopRecordingNow() {
+        if (mediaRecorder && mediaRecorder.state === "recording") {
+          try { mediaRecorder.stop(); } catch (e) { closeModal(); }
+        }
+      }
+
+      function cancelRecording() {
+        isCancelled = true;
+        if (mediaRecorder && mediaRecorder.state === "recording") {
+          try { mediaRecorder.stop(); } catch (e) {}
+        }
+        closeModal();
+        postToApp({ type: "FDC_VIDEO_CANCELLED" });
+      }
+
+      stopBtn.onclick = stopRecordingNow;
+      cancelBtn.onclick = cancelRecording;
+      closeX.onclick = cancelRecording;
+      retryBtn.onclick = startRecordingFlow;
+
+      window.addEventListener("message", function (ev) {
+        if (ev.origin && ev.origin !== "null" && !/(googleusercontent\.com|google\.com)$/i.test(ev.origin)) return;
+        var msg = ev.data;
+        if (!msg || msg.type !== "FDC_OPEN_VIDEO_RECORDER") return;
+        replyWin = ev.source;
+        replyOrigin = (ev.origin && ev.origin !== "null") ? ev.origin : "*";
+        maxSec = Math.min(15, Math.max(5, Number(msg.maxSeconds) || 15));
+        modal.style.display = "flex";
+        postToApp({ type: "FDC_RECORDER_OPENED" });
+        startRecordingFlow();
+      });
     })();
   </script>
 </body>
